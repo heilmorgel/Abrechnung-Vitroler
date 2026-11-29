@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import uuid
 from pathlib import Path
@@ -8,7 +9,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 
 from . import db
-from .calc import allocate
+from .calc.engine import allocate, entity_mapping_for_scope
 from .config import settings
 from .ha_client import HaClient
 from .models import (
@@ -18,7 +19,9 @@ from .models import (
     InvoiceCreate,
     InvoiceOut,
     InvoiceUpdate,
+    ManualReadingInput,
     MissingReadingError,
+    ReadingSuggestRequest,
     Scope,
 )
 
@@ -27,6 +30,21 @@ router = APIRouter(prefix="/api")
 
 def ha_client() -> HaClient:
     return HaClient()
+
+
+def parse_manual_readings_field(raw: str) -> dict[str, ManualReadingInput]:
+    if not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(400, "manual_readings ist kein gültiges JSON") from exc
+    if not isinstance(data, dict):
+        raise HTTPException(400, "manual_readings muss ein Objekt sein")
+    try:
+        return {str(key): ManualReadingInput.model_validate(item) for key, item in data.items()}
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(400, f"manual_readings ungültig: {exc}") from exc
 
 
 @router.get("/health")
@@ -58,6 +76,29 @@ async def get_invoice(invoice_id: int) -> InvoiceOut:
     return InvoiceOut.model_validate(row)
 
 
+@router.post("/readings/suggest")
+async def suggest_readings(body: ReadingSuggestRequest) -> dict:
+    app_settings = await db.get_settings()
+    try:
+        mapping = entity_mapping_for_scope(body.scope, app_settings)
+        suggestions = await ha_client().suggest_boundaries(
+            mapping,
+            body.period_start,
+            body.period_end,
+            body.keys,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"Home-Assistant-Zugriff fehlgeschlagen: {exc}") from exc
+    return {
+        "suggestions": [
+            {"key": item.key, "value": item.value, "interpolated": item.interpolated}
+            for item in suggestions
+        ]
+    }
+
+
 @router.post("/allocate/preview")
 async def preview_allocation(body: AllocationPreviewRequest) -> dict:
     app_settings = await db.get_settings()
@@ -70,6 +111,7 @@ async def preview_allocation(body: AllocationPreviewRequest) -> dict:
             app_settings=app_settings,
             ha=ha_client(),
             allow_interpolation=body.allow_interpolation,
+            manual_readings=body.manual_readings,
         )
         return result.model_dump(mode="json")
     except MissingReadingError as exc:
@@ -95,8 +137,10 @@ async def create_invoice(
     number: str = Form(""),
     note: str = Form(""),
     allow_interpolation: bool = Form(False),
+    manual_readings: str = Form(""),
     file: UploadFile | None = File(None),
 ) -> InvoiceOut:
+    readings = parse_manual_readings_field(manual_readings)
     try:
         payload = InvoiceCreate(
             scope=Scope(scope),
@@ -107,6 +151,7 @@ async def create_invoice(
             amount=amount,
             note=note,
             allow_interpolation=allow_interpolation,
+            manual_readings=readings,
         )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(400, str(exc)) from exc
@@ -121,6 +166,7 @@ async def create_invoice(
             app_settings=app_settings,
             ha=ha_client(),
             allow_interpolation=payload.allow_interpolation,
+            manual_readings=payload.manual_readings,
         )
     except MissingReadingError as exc:
         raise HTTPException(
@@ -178,6 +224,7 @@ async def create_invoice_json(body: InvoiceCreate) -> InvoiceOut:
             app_settings=app_settings,
             ha=ha_client(),
             allow_interpolation=body.allow_interpolation,
+            manual_readings=body.manual_readings,
         )
     except MissingReadingError as exc:
         raise HTTPException(

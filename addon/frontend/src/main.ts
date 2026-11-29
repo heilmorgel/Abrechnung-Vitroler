@@ -2,7 +2,7 @@ import "./styles.css";
 import {
   Allocation,
   AppSettings,
-  PreviewResult,
+  ManualReadingInput,
   SCOPE_LABELS,
   Scope,
   Summary,
@@ -139,9 +139,6 @@ async function renderNew() {
         <label style="grid-column:1/-1">Datei (PDF/Bild)
           <input type="file" name="file" accept=".pdf,image/*" />
         </label>
-        <label style="grid-column:1/-1">
-          <span><input type="checkbox" name="allow_interpolation" /> Fehlende Stände linear interpolieren</span>
-        </label>
       </form>
       <div id="preview-box"></div>
       <div class="row-actions">
@@ -153,71 +150,281 @@ async function renderNew() {
   `);
 }
 
-function showPreview(box: HTMLElement, result: PreviewResult) {
-  if ("error" in result && result.error === "missing_readings") {
-    box.innerHTML = `
-      <div class="alert warn">
-        <strong>${result.message}</strong>
-        <div class="muted" style="margin-top:0.4rem">Fehlend: ${result.missing.join(", ")}</div>
-        <p>Aktivieren Sie die Option „Fehlende Stände linear interpolieren“ und berechnen Sie erneut.</p>
-      </div>`;
-    return;
+type PendingAction = "preview" | "save";
+
+interface DialogField {
+  key: string;
+  label: string;
+  value: string;
+  interpolated: boolean;
+  hint: string;
+  hintKind: "" | "ok" | "warn";
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function formatDeDate(iso: string): string {
+  const [year, month, day] = iso.split("-");
+  if (!year || !month || !day) return iso;
+  return `${day}.${month}.${year}`;
+}
+
+function readingLabel(token: string): { key: string; label: string } {
+  const at = token.lastIndexOf("@");
+  const key = at >= 0 ? token.slice(0, at) : token;
+  const date = at >= 0 ? formatDeDate(token.slice(at + 1)) : "";
+  let role = key;
+  let boundary = "";
+  if (key.endsWith("_start")) {
+    role = key.slice(0, -"_start".length);
+    boundary = "Anfang";
+  } else if (key.endsWith("_end")) {
+    role = key.slice(0, -"_end".length);
+    boundary = "Ende";
   }
-  const a = result as Allocation;
+  const name = ENTITY_FIELDS.find((field) => field.key === role)?.label ?? role;
+  const parts = [name, boundary, date].filter(Boolean);
+  return { key, label: parts.join(" · ") };
+}
+
+function asMissing(payload: unknown): { message: string; missing: string[] } | null {
+  if (!payload || typeof payload !== "object") return null;
+  const body = payload as { error?: string; message?: string; missing?: unknown };
+  if (body.error !== "missing_readings") return null;
+  const missing = Array.isArray(body.missing) ? body.missing.map(String) : [];
+  return { message: body.message || "Zählerstände fehlen an den Periodengrenzen.", missing };
+}
+
+function showPreview(box: HTMLElement, allocation: Allocation) {
   box.innerHTML = `
     <div class="alert ok">
-      Aufteilung (${a.method}${a.interpolated ? ", interpoliert" : ""}):
-      EG ${eur(a.amounts.EG)}, 1. OG ${eur(a.amounts["1OG"])}, 2. OG ${eur(a.amounts["2OG"])}
+      Aufteilung (${allocation.method}${allocation.interpolated ? ", interpoliert" : ""}):
+      EG ${eur(allocation.amounts.EG)}, 1. OG ${eur(allocation.amounts["1OG"])}, 2. OG ${eur(allocation.amounts["2OG"])}
     </div>`;
 }
 
-function formPayload(form: HTMLFormElement, allowOverride?: boolean): FormData {
-  const fd = new FormData(form);
-  const allow = allowOverride ?? (form.querySelector<HTMLInputElement>('[name="allow_interpolation"]')?.checked || false);
-  fd.set("allow_interpolation", allow ? "true" : "false");
-  return fd;
+function closeReadingsDialog() {
+  document.getElementById("readings-dialog")?.remove();
 }
 
 function bindNew() {
   const form = document.querySelector<HTMLFormElement>("#invoice-form")!;
   const box = document.querySelector<HTMLElement>("#preview-box")!;
+  let pendingAction: PendingAction = "preview";
+  let fields: DialogField[] = [];
+
   document.querySelector("#btn-cancel")?.addEventListener("click", () => navigate("overview"));
-  document.querySelector("#btn-preview")?.addEventListener("click", async () => {
-    const fd = formPayload(form);
+
+  function periodFromForm() {
+    const fd = new FormData(form);
+    return {
+      fd,
+      scope: String(fd.get("scope")) as Scope,
+      period_start: String(fd.get("period_start") || ""),
+      period_end: String(fd.get("period_end") || ""),
+      amount: Number(fd.get("amount")),
+    };
+  }
+
+  function showError(err: Error & { detail?: unknown }) {
+    const text = escapeHtml(JSON.stringify(err.detail ?? err.message));
+    const msg = document.querySelector("#readings-dialog-msg");
+    const html = `<div class="alert error">${text}</div>`;
+    if (msg) msg.innerHTML = html;
+    else box.innerHTML = html;
+  }
+
+  function syncFieldsFromDom() {
+    document.querySelectorAll<HTMLInputElement>("#readings-dialog [data-reading]").forEach((input) => {
+      const field = fields.find((item) => item.key === input.dataset.reading);
+      if (!field) return;
+      if (field.interpolated && input.value !== field.value) {
+        field.interpolated = false;
+        field.hint = "";
+        field.hintKind = "";
+      }
+      field.value = input.value;
+    });
+  }
+
+  function renderReadingsDialog(message: string) {
+    closeReadingsDialog();
+    const host = document.createElement("div");
+    host.id = "readings-dialog";
+    host.className = "modal-backdrop";
+    host.innerHTML = `
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="readings-title">
+        <h2 id="readings-title">Fehlende Zählerstände</h2>
+        <p>${escapeHtml(message)}</p>
+        <div class="modal-fields">
+          ${fields
+            .map(
+              (field) => `
+            <label>${escapeHtml(field.label)}
+              <input type="number" step="any" data-reading="${escapeHtml(field.key)}" value="${escapeHtml(field.value)}" />
+              ${
+                field.hint
+                  ? `<span class="field-hint ${field.hintKind}">${escapeHtml(field.hint)}</span>`
+                  : ""
+              }
+            </label>`
+            )
+            .join("")}
+        </div>
+        <div id="readings-dialog-msg"></div>
+        <div class="row-actions">
+          <button type="button" class="btn" id="btn-interpolate">Interpolierte Werte eintragen</button>
+          <button type="button" class="btn primary" id="btn-apply-readings">Übernehmen</button>
+          <button type="button" class="btn" id="btn-close-readings">Abbrechen</button>
+        </div>
+      </div>`;
+    document.body.appendChild(host);
+
+    host.querySelectorAll<HTMLInputElement>("[data-reading]").forEach((input) => {
+      input.addEventListener("input", () => {
+        const field = fields.find((item) => item.key === input.dataset.reading);
+        if (!field) return;
+        if (field.interpolated && input.value !== field.value) {
+          field.interpolated = false;
+          field.hint = "";
+          field.hintKind = "";
+          input.parentElement?.querySelector(".field-hint")?.remove();
+        }
+        field.value = input.value;
+      });
+    });
+    host.querySelector("#btn-close-readings")?.addEventListener("click", closeReadingsDialog);
+    host.querySelector("#btn-interpolate")?.addEventListener("click", () => fillInterpolated());
+    host.querySelector("#btn-apply-readings")?.addEventListener("click", () => applyReadings());
+  }
+
+  function openReadingsDialog(action: PendingAction, message: string, missing: string[]) {
+    pendingAction = action;
+    const previous = new Map(fields.map((field) => [field.key, field]));
+    fields = missing.map((token) => {
+      const parsed = readingLabel(token);
+      const kept = previous.get(parsed.key);
+      return {
+        key: parsed.key,
+        label: parsed.label,
+        value: kept?.value ?? "",
+        interpolated: kept?.interpolated ?? false,
+        hint: kept?.hint ?? "",
+        hintKind: kept?.hintKind ?? "",
+      };
+    });
+    renderReadingsDialog(message);
+  }
+
+  async function preview(manual?: Record<string, ManualReadingInput>) {
+    const period = periodFromForm();
     try {
       const result = await api.preview({
-        scope: String(fd.get("scope")) as Scope,
-        period_start: String(fd.get("period_start")),
-        period_end: String(fd.get("period_end")),
-        amount: Number(fd.get("amount")),
-        allow_interpolation: fd.get("allow_interpolation") === "true",
+        scope: period.scope,
+        period_start: period.period_start,
+        period_end: period.period_end,
+        amount: period.amount,
+        ...(manual ? { manual_readings: manual } : {}),
       });
-      showPreview(box, result);
+      const missing = asMissing(result);
+      if (missing) {
+        openReadingsDialog("preview", missing.message, missing.missing);
+        return;
+      }
+      closeReadingsDialog();
+      showPreview(box, result as Allocation);
     } catch (e) {
-      const err = e as Error & { detail?: unknown };
-      box.innerHTML = `<div class="alert error">${JSON.stringify(err.detail ?? err.message)}</div>`;
+      showError(e as Error & { detail?: unknown });
     }
-  });
-  document.querySelector("#btn-save")?.addEventListener("click", async () => {
-    const fd = formPayload(form);
+  }
+
+  async function save(manual?: Record<string, ManualReadingInput>) {
+    const period = periodFromForm();
+    if (manual) period.fd.set("manual_readings", JSON.stringify(manual));
     try {
-      const inv = await api.createInvoice(fd);
+      const inv = await api.createInvoice(period.fd);
+      closeReadingsDialog();
       flash = "Rechnung gespeichert.";
       await navigate("detail", inv.id);
     } catch (e) {
-      const err = e as Error & { status?: number; detail?: any };
-      if (err.status === 409 && err.detail?.detail?.error === "missing_readings") {
-        const d = err.detail.detail;
-        box.innerHTML = `
-          <div class="alert warn">
-            <strong>${d.message}</strong>
-            <div class="muted">Fehlend: ${(d.missing || []).join(", ")}</div>
-          </div>`;
-      } else {
-        box.innerHTML = `<div class="alert error">${JSON.stringify(err.detail ?? err.message)}</div>`;
+      const err = e as Error & { status?: number; detail?: { detail?: unknown } };
+      const missing = asMissing(err.detail?.detail) || asMissing(err.detail);
+      if (err.status === 409 && missing) {
+        openReadingsDialog("save", missing.message, missing.missing);
+        return;
       }
+      showError(err);
     }
-  });
+  }
+
+  async function fillInterpolated() {
+    syncFieldsFromDom();
+    const period = periodFromForm();
+    const msg = document.querySelector("#readings-dialog-msg");
+    if (!period.period_start || !period.period_end) {
+      if (msg) msg.innerHTML = `<div class="alert error">Bitte zuerst den Zeitraum eintragen.</div>`;
+      return;
+    }
+    const button = document.querySelector<HTMLButtonElement>("#btn-interpolate");
+    if (button) button.disabled = true;
+    try {
+      const result = await api.suggestReadings({
+        scope: period.scope,
+        period_start: period.period_start,
+        period_end: period.period_end,
+        keys: fields.map((field) => field.key),
+      });
+      const byKey = new Map(result.suggestions.map((item) => [item.key, item]));
+      for (const field of fields) {
+        const suggestion = byKey.get(field.key);
+        if (!suggestion || suggestion.value == null) {
+          if (!field.value.trim()) {
+            field.hint = "nicht interpolierbar";
+            field.hintKind = "warn";
+            field.interpolated = false;
+          }
+          continue;
+        }
+        field.value = String(suggestion.value);
+        field.interpolated = suggestion.interpolated;
+        field.hint = suggestion.interpolated ? "interpoliert" : "bekannter Stand";
+        field.hintKind = "ok";
+      }
+      renderReadingsDialog(
+        document.querySelector("#readings-dialog p")?.textContent ||
+          "Zählerstände fehlen an den Periodengrenzen."
+      );
+    } catch (e) {
+      if (button) button.disabled = false;
+      showError(e as Error & { detail?: unknown });
+    }
+  }
+
+  function applyReadings() {
+    syncFieldsFromDom();
+    const manual: Record<string, ManualReadingInput> = {};
+    for (const field of fields) {
+      if (field.value.trim() === "" || Number.isNaN(Number(field.value))) {
+        const msg = document.querySelector("#readings-dialog-msg");
+        if (msg) {
+          msg.innerHTML = `<div class="alert error">Bitte alle fehlenden Stände eintragen.</div>`;
+        }
+        return;
+      }
+      manual[field.key] = { value: Number(field.value), interpolated: field.interpolated };
+    }
+    if (pendingAction === "save") void save(manual);
+    else void preview(manual);
+  }
+
+  document.querySelector("#btn-preview")?.addEventListener("click", () => preview());
+  document.querySelector("#btn-save")?.addEventListener("click", () => save());
 }
 
 async function renderDetail() {
@@ -376,6 +583,7 @@ function bindSettings() {
 }
 
 async function render() {
+  closeReadingsDialog();
   const flashHtml = flash ? `<div class="alert ok">${flash}</div>` : "";
   flash = "";
   app.innerHTML = `

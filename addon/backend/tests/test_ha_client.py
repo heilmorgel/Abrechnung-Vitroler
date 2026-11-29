@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -36,6 +36,7 @@ async def test_missing_asks_for_interpolation():
             allow_interpolation=False,
         )
     assert "Interpolation" in exc.value.message
+    assert exc.value.missing == ["wmz_eg_start@2024-01-01", "wmz_eg_end@2024-02-01"]
 
 
 @pytest.mark.asyncio
@@ -57,3 +58,46 @@ async def test_interpolation_when_gap_outside_default_lookback():
     )
     assert reading.interpolated is True
     assert 0 < reading.value < 100
+
+
+@pytest.mark.asyncio
+async def test_override_delta_without_history():
+    ha = MockHaClient({})
+    points, interp = await ha.get_deltas(
+        {"wmz_eg": "sensor.wmz_eg"},
+        date(2024, 1, 1),
+        date(2024, 2, 1),
+        overrides={
+            "wmz_eg_start": (100.0, False),
+            "wmz_eg_end": (180.0, True),
+        },
+    )
+    assert points["wmz_eg"].delta == 80.0
+    assert interp is True
+    assert points["wmz_eg"].start.value == 100.0
+    assert points["wmz_eg"].start.interpolated is False
+    assert points["wmz_eg"].end.interpolated is True
+    assert points["wmz_eg"].start.at == datetime(2024, 1, 1, tzinfo=timezone.utc)
+
+
+@pytest.mark.asyncio
+async def test_suggest_returns_partial_results():
+    series = {
+        "sensor.wmz_eg": [
+            (datetime(2019, 6, 1, tzinfo=timezone.utc), 0.0),
+            (datetime(2020, 3, 1, tzinfo=timezone.utc), 100.0),
+        ]
+    }
+    ha = MockHaClient(series)
+    suggestions = await ha.suggest_boundaries(
+        {"wmz_eg": "sensor.wmz_eg", "wmz_1og": "sensor.missing"},
+        date(2020, 2, 1),
+        date(2020, 2, 28),
+        ["wmz_eg_start", "wmz_1og_end"],
+    )
+    by_key = {item.key: item for item in suggestions}
+    assert by_key["wmz_eg_start"].interpolated is True
+    assert by_key["wmz_eg_start"].value is not None
+    assert 0 < by_key["wmz_eg_start"].value < 100
+    assert by_key["wmz_1og_end"].value is None
+    assert by_key["wmz_1og_end"].interpolated is False

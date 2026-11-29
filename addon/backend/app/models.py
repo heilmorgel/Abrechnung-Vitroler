@@ -82,6 +82,13 @@ class AppSettings(BaseModel):
         return self.scopes[key]
 
 
+class ManualReadingInput(BaseModel):
+    """Boundary reading supplied by the user instead of Home Assistant."""
+
+    value: float
+    interpolated: bool = False
+
+
 class InvoiceCreate(BaseModel):
     scope: Scope
     number: str = ""
@@ -91,6 +98,7 @@ class InvoiceCreate(BaseModel):
     amount: float = Field(gt=0)
     note: str = ""
     allow_interpolation: bool = False
+    manual_readings: dict[str, ManualReadingInput] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def end_after_start(self) -> InvoiceCreate:
@@ -130,6 +138,20 @@ class AllocationPreviewRequest(BaseModel):
     period_end: date
     amount: float = Field(gt=0)
     allow_interpolation: bool = False
+    manual_readings: dict[str, ManualReadingInput] = Field(default_factory=dict)
+
+
+class ReadingSuggestRequest(BaseModel):
+    scope: Scope
+    period_start: date
+    period_end: date
+    keys: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def end_after_start(self) -> ReadingSuggestRequest:
+        if self.period_end < self.period_start:
+            raise ValueError("period_end muss >= period_start sein")
+        return self
 
 
 class MeterReading(BaseModel):
@@ -145,7 +167,7 @@ class MissingReadingError(Exception):
         self.missing = missing
         self.message = message or (
             "Zählerstände fehlen an den Periodengrenzen. "
-            "Soll eine lineare Interpolation zwischen bekannten Ständen verwendet werden?"
+            "Fehlende Stände können manuell eingetragen oder per Interpolation ergänzt werden."
         )
         super().__init__(self.message)
 

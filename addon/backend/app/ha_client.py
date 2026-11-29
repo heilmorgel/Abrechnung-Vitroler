@@ -20,6 +20,28 @@ class PeriodPoints:
         return self.end.value - self.start.value
 
 
+@dataclass
+class BoundarySuggestion:
+    key: str
+    value: float | None
+    interpolated: bool = False
+
+
+def split_boundary_key(key: str) -> tuple[str, str] | None:
+    """Split `wmz_eg_start` into role and boundary (`start` or `end`)."""
+    if key.endswith("_start"):
+        return key[: -len("_start")], "start"
+    if key.endswith("_end"):
+        return key[: -len("_end")], "end"
+    return None
+
+
+def period_bounds(period_start: date, period_end: date) -> tuple[datetime, datetime]:
+    start_dt = datetime.combine(period_start, datetime.min.time()).replace(tzinfo=timezone.utc)
+    end_dt = datetime.combine(period_end, datetime.max.time()).replace(tzinfo=timezone.utc)
+    return start_dt, end_dt
+
+
 class HaClient:
     def __init__(
         self,
@@ -153,6 +175,46 @@ class HaClient:
 
         raise MissingReadingError([f"{role or entity_id}@{at.date().isoformat()}"])
 
+    def _reading_from_override(
+        self,
+        *,
+        entity_id: str,
+        role: str,
+        at: datetime,
+        override: tuple[float, bool],
+    ) -> MeterReading:
+        value, interpolated = override
+        return MeterReading(
+            entity_id=entity_id,
+            role=role,
+            at=at,
+            value=value,
+            interpolated=interpolated,
+        )
+
+    async def _boundary_reading(
+        self,
+        *,
+        entity_id: str,
+        role: str,
+        at: datetime,
+        allow_interpolation: bool,
+        overrides: dict[str, tuple[float, bool]],
+    ) -> MeterReading:
+        if role in overrides:
+            return self._reading_from_override(
+                entity_id=entity_id,
+                role=role,
+                at=at,
+                override=overrides[role],
+            )
+        return await self.state_at(
+            entity_id,
+            at,
+            allow_interpolation=allow_interpolation,
+            role=role,
+        )
+
     async def get_deltas(
         self,
         role_to_entity: dict[str, str],
@@ -160,43 +222,79 @@ class HaClient:
         period_end: date,
         *,
         allow_interpolation: bool = False,
+        overrides: dict[str, tuple[float, bool]] | None = None,
     ) -> tuple[dict[str, PeriodPoints], bool]:
-        start_dt = datetime.combine(period_start, datetime.min.time()).replace(
-            tzinfo=timezone.utc
-        )
-        # period_end inclusive as end-of-day
-        end_dt = datetime.combine(period_end, datetime.max.time()).replace(
-            tzinfo=timezone.utc
-        )
+        start_dt, end_dt = period_bounds(period_start, period_end)
+        supplied = overrides or {}
 
         result: dict[str, PeriodPoints] = {}
         missing: list[str] = []
         any_interp = False
 
         for role, entity_id in role_to_entity.items():
-            try:
-                start_r = await self.state_at(
-                    entity_id,
-                    start_dt,
-                    allow_interpolation=allow_interpolation,
-                    role=f"{role}_start",
-                )
-                end_r = await self.state_at(
-                    entity_id,
-                    end_dt,
-                    allow_interpolation=allow_interpolation,
-                    role=f"{role}_end",
-                )
+            found: dict[str, MeterReading] = {}
+            for boundary, at in (("start", start_dt), ("end", end_dt)):
+                key = f"{role}_{boundary}"
+                try:
+                    found[boundary] = await self._boundary_reading(
+                        entity_id=entity_id,
+                        role=key,
+                        at=at,
+                        allow_interpolation=allow_interpolation,
+                        overrides=supplied,
+                    )
+                except MissingReadingError as exc:
+                    missing.extend(exc.missing)
+            if "start" in found and "end" in found:
+                start_r = found["start"]
+                end_r = found["end"]
                 if start_r.interpolated or end_r.interpolated:
                     any_interp = True
                 result[role] = PeriodPoints(start=start_r, end=end_r)
-            except MissingReadingError as exc:
-                missing.extend(exc.missing)
 
         if missing:
             raise MissingReadingError(missing)
 
         return result, any_interp
+
+    async def suggest_boundaries(
+        self,
+        role_to_entity: dict[str, str],
+        period_start: date,
+        period_end: date,
+        keys: list[str],
+    ) -> list[BoundarySuggestion]:
+        """Interpolated (or nearest) values for the requested boundary keys.
+
+        Keys that cannot be resolved stay in the result with ``value=None``.
+        """
+        start_dt, end_dt = period_bounds(period_start, period_end)
+        suggestions: list[BoundarySuggestion] = []
+        for key in keys:
+            parsed = split_boundary_key(key)
+            entity_id = role_to_entity.get(parsed[0], "") if parsed else ""
+            if parsed is None or not entity_id:
+                suggestions.append(BoundarySuggestion(key=key, value=None))
+                continue
+            at = start_dt if parsed[1] == "start" else end_dt
+            try:
+                reading = await self.state_at(
+                    entity_id,
+                    at,
+                    allow_interpolation=True,
+                    role=key,
+                )
+            except MissingReadingError:
+                suggestions.append(BoundarySuggestion(key=key, value=None))
+                continue
+            suggestions.append(
+                BoundarySuggestion(
+                    key=key,
+                    value=reading.value,
+                    interpolated=reading.interpolated,
+                )
+            )
+        return suggestions
 
 
 class MockHaClient(HaClient):

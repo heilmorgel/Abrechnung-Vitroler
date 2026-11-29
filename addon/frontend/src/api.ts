@@ -68,6 +68,17 @@ export interface Summary {
   count: number;
 }
 
+export interface ManualReadingInput {
+  value: number;
+  interpolated: boolean;
+}
+
+export interface ReadingSuggestion {
+  key: string;
+  value: number | null;
+  interpolated: boolean;
+}
+
 export type PreviewResult =
   | Allocation
   | { error: string; message: string; missing: string[]; can_interpolate: boolean };
@@ -111,9 +122,20 @@ export const api = {
     period_start: string;
     period_end: string;
     amount: number;
-    allow_interpolation: boolean;
+    manual_readings?: Record<string, ManualReadingInput>;
   }) =>
     request<PreviewResult>("api/allocate/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  suggestReadings: (body: {
+    scope: Scope;
+    period_start: string;
+    period_end: string;
+    keys: string[];
+  }) =>
+    request<{ suggestions: ReadingSuggestion[] }>("api/readings/suggest", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
