@@ -82,6 +82,12 @@ class AppSettings(BaseModel):
         return self.scopes[key]
 
 
+class EntitiesUpdate(BaseModel):
+    """Only entity mapping is editable in the Ingress UI."""
+
+    entities: EntityMapping
+
+
 class ManualReadingInput(BaseModel):
     """Boundary reading supplied by the user instead of Home Assistant."""
 

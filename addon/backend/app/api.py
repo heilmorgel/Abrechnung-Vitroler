@@ -16,6 +16,7 @@ from .models import (
     AllocationPreviewRequest,
     AllocationResult,
     AppSettings,
+    EntitiesUpdate,
     InvoiceCreate,
     InvoiceOut,
     InvoiceUpdate,
@@ -58,8 +59,27 @@ async def get_settings() -> AppSettings:
 
 
 @router.put("/settings", response_model=AppSettings)
-async def put_settings(body: AppSettings) -> AppSettings:
-    return await db.save_settings(body)
+async def put_settings(body: EntitiesUpdate) -> AppSettings:
+    """Update entity mapping only. Scopes / WW residual come from add-on options."""
+    current = await db.get_settings()
+    updated = AppSettings(
+        scopes=current.scopes,
+        entities=body.entities,
+        ww_1og_residual=current.ww_1og_residual,
+    )
+    return await db.save_settings(updated)
+
+
+@router.get("/ha/entities")
+async def search_ha_entities(
+    q: str = Query(""),
+    limit: int = Query(30, ge=1, le=100),
+) -> dict:
+    try:
+        results = await ha_client().search_entities(q=q, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"Home-Assistant-Zugriff fehlgeschlagen: {exc}") from exc
+    return {"entities": results}
 
 
 @router.get("/invoices", response_model=list[InvoiceOut])

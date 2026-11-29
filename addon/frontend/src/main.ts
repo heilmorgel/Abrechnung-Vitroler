@@ -491,51 +491,21 @@ const ENTITY_FIELDS: { key: keyof AppSettings["entities"]; label: string }[] = [
 
 async function renderSettings() {
   const s = await api.getSettings();
-  const scopes: Scope[] = ["fernwaerme", "wasser_abwasser", "strom"];
   return el(`
     <section class="panel scope-settings">
-      <h2 style="margin:0;font-family:Fraunces,serif">Einstellungen</h2>
-      ${scopes
-        .map((scope) => {
-          const cfg = s.scopes[scope] || { method: "fix_prozent", percent: { EG: 50, "1OG": 25, "2OG": 25 } };
-          return `
-          <div class="scope-block panel" style="margin:0" data-scope="${scope}">
-            <h3>${SCOPE_LABELS[scope]}</h3>
-            <div class="form-grid">
-              <label>Methode
-                <select class="method">
-                  <option value="verbrauch" ${cfg.method === "verbrauch" ? "selected" : ""}>Verbrauchsbasiert</option>
-                  <option value="fix_prozent" ${cfg.method === "fix_prozent" ? "selected" : ""}>Fixe Prozente</option>
-                </select>
-              </label>
-              <label>EG %
-                <input type="number" class="pct-eg" step="0.01" value="${cfg.percent.EG}" />
-              </label>
-              <label>1. OG %
-                <input type="number" class="pct-1og" step="0.01" value="${cfg.percent["1OG"]}" />
-              </label>
-              <label>2. OG %
-                <input type="number" class="pct-2og" step="0.01" value="${cfg.percent["2OG"]}" />
-              </label>
-            </div>
-          </div>`;
-        })
-        .join("")}
+      <h2 style="margin:0;font-family:Fraunces,serif">Zähler</h2>
+      <p class="muted">Methoden und Prozentanteile stellen Sie in der <strong>Add-on-Konfiguration</strong> von Home Assistant ein. Hier ordnen Sie die Zähler-Entities zu.</p>
       <div class="panel" style="margin:0">
-        <h3 style="margin-top:0;font-family:Fraunces,serif">Fernwärme-Optionen</h3>
-        <label>
-          <span><input type="checkbox" id="ww-residual" ${s.ww_1og_residual ? "checked" : ""} />
-          WW 1. OG als Rest (Gesamt − EG − 2. OG), wie in der Excel</span>
-        </label>
-      </div>
-      <div class="panel" style="margin:0">
-        <h3 style="margin-top:0;font-family:Fraunces,serif">Entity-Mapping (Home Assistant)</h3>
-        <p class="muted">Sensor- oder Helfer-Entity-IDs, z. B. <code>sensor.wmz_eg</code> oder <code>input_number.ww_eg</code>.</p>
+        <h3 style="margin-top:0;font-family:Fraunces,serif">Entity-Zuordnung</h3>
+        <p class="muted">Tippen Sie zum Suchen (Sensor / input_number) oder tragen Sie eine Entity-ID manuell ein.</p>
         <div class="entity-grid">
           ${ENTITY_FIELDS.map(
             (f) => `
-            <label>${f.label}
-              <input type="text" data-entity="${f.key}" value="${s.entities[f.key] || ""}" placeholder="sensor...." />
+            <label class="entity-picker">${f.label}
+              <div class="entity-combo">
+                <input type="text" data-entity="${f.key}" value="${escapeHtml(s.entities[f.key] || "")}" placeholder="sensor...." autocomplete="off" />
+                <ul class="entity-suggestions" hidden></ul>
+              </div>
             </label>`
           ).join("")}
         </div>
@@ -549,35 +519,75 @@ async function renderSettings() {
 }
 
 function bindSettings() {
-  document.querySelector("#btn-save-settings")?.addEventListener("click", async () => {
-    const scopes: Record<string, any> = {};
-    document.querySelectorAll<HTMLElement>(".scope-block").forEach((block) => {
-      const scope = block.dataset.scope!;
-      scopes[scope] = {
-        method: block.querySelector<HTMLSelectElement>(".method")!.value,
-        percent: {
-          EG: Number(block.querySelector<HTMLInputElement>(".pct-eg")!.value),
-          "1OG": Number(block.querySelector<HTMLInputElement>(".pct-1og")!.value),
-          "2OG": Number(block.querySelector<HTMLInputElement>(".pct-2og")!.value),
-        },
-      };
+  document.querySelectorAll<HTMLInputElement>("[data-entity]").forEach((input) => {
+    const list = input.parentElement?.querySelector<HTMLUListElement>(".entity-suggestions");
+    if (!list) return;
+    let timer: number | undefined;
+    let seq = 0;
+
+    const hide = () => {
+      list.hidden = true;
+      list.innerHTML = "";
+    };
+
+    const show = (items: { entity_id: string; name: string }[]) => {
+      if (items.length === 0) {
+        hide();
+        return;
+      }
+      list.innerHTML = items
+        .map(
+          (item) =>
+            `<li><button type="button" data-pick="${escapeHtml(item.entity_id)}"><strong>${escapeHtml(item.entity_id)}</strong><span>${escapeHtml(item.name)}</span></button></li>`
+        )
+        .join("");
+      list.hidden = false;
+      list.querySelectorAll<HTMLButtonElement>("[data-pick]").forEach((btn) => {
+        btn.addEventListener("mousedown", (ev) => {
+          ev.preventDefault();
+          input.value = btn.dataset.pick || "";
+          hide();
+        });
+      });
+    };
+
+    input.addEventListener("input", () => {
+      window.clearTimeout(timer);
+      const query = input.value.trim();
+      const my = ++seq;
+      timer = window.setTimeout(async () => {
+        try {
+          const result = await api.searchEntities(query);
+          if (my !== seq) return;
+          show(result.entities);
+        } catch {
+          if (my === seq) hide();
+        }
+      }, 220);
     });
+    input.addEventListener("focus", () => {
+      input.dispatchEvent(new Event("input"));
+    });
+    input.addEventListener("blur", () => {
+      window.setTimeout(hide, 120);
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") hide();
+    });
+  });
+
+  document.querySelector("#btn-save-settings")?.addEventListener("click", async () => {
     const entities: Record<string, string> = {};
     document.querySelectorAll<HTMLInputElement>("[data-entity]").forEach((input) => {
       entities[input.dataset.entity!] = input.value.trim();
     });
-    const body: AppSettings = {
-      scopes,
-      entities: entities as unknown as AppSettings["entities"],
-      ww_1og_residual: document.querySelector<HTMLInputElement>("#ww-residual")!.checked,
-    };
     const msg = document.querySelector("#settings-msg")!;
     try {
-      await api.saveSettings(body);
-      msg.innerHTML = `<div class="alert ok">Einstellungen gespeichert.</div>`;
+      await api.saveEntities(entities as unknown as AppSettings["entities"]);
+      msg.innerHTML = `<div class="alert ok">Zähler-Zuordnung gespeichert.</div>`;
     } catch (e) {
       const err = e as Error & { detail?: unknown };
-      msg.innerHTML = `<div class="alert error">${JSON.stringify(err.detail ?? err.message)}</div>`;
+      msg.innerHTML = `<div class="alert error">${escapeHtml(JSON.stringify(err.detail ?? err.message))}</div>`;
     }
   });
 }
@@ -595,7 +605,7 @@ async function render() {
       <nav>
         <button data-nav="overview" class="${page === "overview" || page === "detail" ? "active" : ""}">Übersicht</button>
         <button data-nav="new" class="${page === "new" ? "active" : ""}">Neue Rechnung</button>
-        <button data-nav="settings" class="${page === "settings" ? "active" : ""}">Einstellungen</button>
+        <button data-nav="settings" class="${page === "settings" ? "active" : ""}">Zähler</button>
       </nav>
     </header>
     ${flashHtml}

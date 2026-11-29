@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from . import db
 from .api import router
 from .config import settings
+from .options_sync import sync_addon_options
 
 
 @asynccontextmanager
@@ -18,6 +19,7 @@ async def lifespan(_app: FastAPI):
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     (settings.data_dir / "invoices").mkdir(parents=True, exist_ok=True)
     await db.init_db()
+    await sync_addon_options()
     yield
 
 

@@ -9,7 +9,8 @@ Add-on-Code liegt vollständig unter [`addon/`](addon/) (Backend, Frontend, Dock
 1. **Einstellungen → Add-ons → Add-on-Store → ⋮ → Repositories**
 2. Repository hinzufügen: `https://github.com/heilmorgel/Abrechnung-Vitroler`
 3. **Abrechnung Vitroler** installieren und starten
-4. Über Ingress / Sidebar öffnen und in den Einstellungen Entity-IDs setzen
+4. In der **Add-on-Konfiguration** Methoden und Prozente setzen, Add-on starten
+5. Über Ingress / Sidebar öffnen und unter **Zähler** die Entities zuordnen (mit Suche)
 
 Details: [addon/DOCS.md](addon/DOCS.md)
 

@@ -1,5 +1,5 @@
 name: "Abrechnung Vitroler"
-version: "0.1.1"
+version: "0.2.0"
 slug: abrechnung_vitroler
 description: "Kondominiums-Abrechnung für Fernwärme, Wasser/Abwasser und Strom"
 url: "https://github.com/heilmorgel/Abrechnung-Vitroler"
@@ -15,5 +15,37 @@ homeassistant_api: true
 map:
   - type: data
     read_only: false
-options: {}
-schema: {}
+options:
+  fernwaerme:
+    method: verbrauch
+    pct_eg: 50
+    pct_1og: 25
+    pct_2og: 25
+  wasser_abwasser:
+    method: fix_prozent
+    pct_eg: 50
+    pct_1og: 25
+    pct_2og: 25
+  strom:
+    method: fix_prozent
+    pct_eg: 50
+    pct_1og: 25
+    pct_2og: 25
+  ww_1og_residual: true
+schema:
+  fernwaerme:
+    method: list(verbrauch|fix_prozent)
+    pct_eg: float(0,100)
+    pct_1og: float(0,100)
+    pct_2og: float(0,100)
+  wasser_abwasser:
+    method: list(verbrauch|fix_prozent)
+    pct_eg: float(0,100)
+    pct_1og: float(0,100)
+    pct_2og: float(0,100)
+  strom:
+    method: list(verbrauch|fix_prozent)
+    pct_eg: float(0,100)
+    pct_1og: float(0,100)
+    pct_2og: float(0,100)
+  ww_1og_residual: bool

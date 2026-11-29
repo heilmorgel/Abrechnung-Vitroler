@@ -1,9 +1,43 @@
 from datetime import date, datetime, timezone
+from typing import Any
 
 import pytest
 
 from backend.app.ha_client import MockHaClient
 from backend.app.models import MissingReadingError
+
+
+class StatefulMockHa(MockHaClient):
+    def __init__(self, states: list[dict[str, Any]]):
+        super().__init__({})
+        self._states = states
+
+    async def list_states(self) -> list[dict[str, Any]]:
+        return self._states
+
+
+@pytest.mark.asyncio
+async def test_search_entities_filters_domains_and_query():
+    ha = StatefulMockHa(
+        [
+            {
+                "entity_id": "sensor.wmz_eg",
+                "attributes": {"friendly_name": "WMZ EG"},
+            },
+            {
+                "entity_id": "light.kitchen",
+                "attributes": {"friendly_name": "Kitchen"},
+            },
+            {
+                "entity_id": "input_number.ww_eg",
+                "attributes": {"friendly_name": "WW EG"},
+            },
+        ]
+    )
+    found = await ha.search_entities(q="ww")
+    assert [row["entity_id"] for row in found] == ["input_number.ww_eg"]
+    found = await ha.search_entities(q="wmz")
+    assert found[0]["name"] == "WMZ EG"
 
 
 @pytest.mark.asyncio

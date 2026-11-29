@@ -105,12 +105,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<{ status: string }>("api/health"),
   getSettings: () => request<AppSettings>("api/settings"),
-  saveSettings: (body: AppSettings) =>
+  saveEntities: (entities: EntityMapping) =>
     request<AppSettings>("api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ entities }),
     }),
+  searchEntities: (q: string, limit = 30) => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    params.set("limit", String(limit));
+    return request<{ entities: { entity_id: string; name: string }[] }>(
+      `api/ha/entities?${params.toString()}`
+    );
+  },
   listInvoices: (scope?: Scope) =>
     request<Invoice[]>(scope ? `api/invoices?scope=${scope}` : "api/invoices"),
   getInvoice: (id: number) => request<Invoice>(`api/invoices/${id}`),

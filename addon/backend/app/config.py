@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     ha_token: str = ""
     allow_all_hosts: bool = True
     ingress_only_ip: str = "172.30.32.2"
+    # Supervisor writes /data/options.json; override for local/dev.
+    options_path: Path | None = None
 
     @field_validator("allow_all_hosts", mode="before")
     @classmethod

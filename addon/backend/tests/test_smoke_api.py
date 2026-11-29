@@ -1,4 +1,5 @@
-"""Smoke test: settings + fixed-percent invoice roundtrip without HA meters."""
+"""Smoke test: options sync + entity PUT + fixed-percent invoice roundtrip."""
+import json
 from pathlib import Path
 
 import pytest
@@ -12,11 +13,41 @@ async def test_health_and_fixed_invoice(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(settings, "allow_all_hosts", True)
     monkeypatch.setattr(settings, "static_dir", tmp_path / "missing-static")
+    monkeypatch.setattr(settings, "options_path", tmp_path / "options.json")
+
+    (tmp_path / "options.json").write_text(
+        json.dumps(
+            {
+                "fernwaerme": {
+                    "method": "fix_prozent",
+                    "pct_eg": 50,
+                    "pct_1og": 25,
+                    "pct_2og": 25,
+                },
+                "wasser_abwasser": {
+                    "method": "fix_prozent",
+                    "pct_eg": 50,
+                    "pct_1og": 25,
+                    "pct_2og": 25,
+                },
+                "strom": {
+                    "method": "fix_prozent",
+                    "pct_eg": 40,
+                    "pct_1og": 30,
+                    "pct_2og": 30,
+                },
+                "ww_1og_residual": True,
+            }
+        ),
+        encoding="utf-8",
+    )
 
     from backend.app import db
     from backend.app.main import app
+    from backend.app.options_sync import sync_addon_options
 
     await db.init_db()
+    await sync_addon_options()
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -24,26 +55,34 @@ async def test_health_and_fixed_invoice(tmp_path: Path, monkeypatch: pytest.Monk
         assert r.status_code == 200
         assert r.json()["status"] == "ok"
 
-        settings_body = {
-            "scopes": {
-                "fernwaerme": {
-                    "method": "fix_prozent",
-                    "percent": {"EG": 50, "1OG": 25, "2OG": 25},
-                },
-                "wasser_abwasser": {
-                    "method": "fix_prozent",
-                    "percent": {"EG": 50, "1OG": 25, "2OG": 25},
-                },
-                "strom": {
-                    "method": "fix_prozent",
-                    "percent": {"EG": 40, "1OG": 30, "2OG": 30},
-                },
-            },
-            "entities": {},
-            "ww_1og_residual": True,
-        }
-        r = await client.put("/api/settings", json=settings_body)
+        r = await client.put(
+            "/api/settings",
+            json={"entities": {"strom_eg": "sensor.strom_eg"}},
+        )
         assert r.status_code == 200, r.text
+        saved = r.json()
+        assert saved["entities"]["strom_eg"] == "sensor.strom_eg"
+        assert saved["scopes"]["strom"]["percent"]["EG"] == 40
+
+        # Extra fields are ignored; scopes / WW residual stay from add-on options.
+        r = await client.put(
+            "/api/settings",
+            json={
+                "scopes": {
+                    "strom": {
+                        "method": "verbrauch",
+                        "percent": {"EG": 10, "1OG": 10, "2OG": 80},
+                    }
+                },
+                "entities": {"strom_eg": "sensor.strom_eg"},
+                "ww_1og_residual": False,
+            },
+        )
+        assert r.status_code == 200, r.text
+        after = r.json()
+        assert after["ww_1og_residual"] is True
+        assert after["scopes"]["strom"]["percent"]["EG"] == 40
+        assert after["entities"]["strom_eg"] == "sensor.strom_eg"
 
         r = await client.post(
             "/api/invoices/json",

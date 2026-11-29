@@ -88,6 +88,43 @@ class HaClient:
             if owns_client:
                 await client.aclose()
 
+    async def list_states(self) -> list[dict[str, Any]]:
+        owns_client = self._client is None
+        client = await self._get_client()
+        try:
+            resp = await client.get("/api/states")
+            resp.raise_for_status()
+            data = resp.json()
+            return data if isinstance(data, list) else []
+        finally:
+            if owns_client:
+                await client.aclose()
+
+    async def search_entities(
+        self,
+        *,
+        q: str = "",
+        limit: int = 30,
+        domains: tuple[str, ...] = ("sensor", "input_number"),
+    ) -> list[dict[str, str]]:
+        needle = q.strip().lower()
+        matches: list[dict[str, str]] = []
+        for item in await self.list_states():
+            entity_id = str(item.get("entity_id") or "")
+            if not entity_id:
+                continue
+            domain = entity_id.split(".", 1)[0]
+            if domain not in domains:
+                continue
+            attrs = item.get("attributes") or {}
+            name = str(attrs.get("friendly_name") or entity_id)
+            hay = f"{entity_id} {name}".lower()
+            if needle and needle not in hay:
+                continue
+            matches.append({"entity_id": entity_id, "name": name})
+        matches.sort(key=lambda row: row["entity_id"])
+        return matches[:limit]
+
     async def state_at(
         self,
         entity_id: str,

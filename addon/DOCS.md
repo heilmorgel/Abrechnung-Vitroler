@@ -5,11 +5,11 @@ Kondominiums-Abrechnung für **Fernwärme**, **Wasser/Abwasser** und **Strom** m
 ## Funktionen
 
 - Rechnungen erfassen (Datum, Bezugszeitraum, Betrag, optional Datei-Upload)
-- Zwei Methoden **pro Scope** (in den Einstellungen):
+- Zwei Methoden **pro Scope** (in der Add-on-Konfiguration):
   - **Verbrauchsbasiert** — Fernwärme nach Excel-Logik (WMZ/WW); Wasser und Strom proportional nach Wohnungszählern
   - **Fixe Prozente** — z. B. EG 50 %, 1. OG 25 %, 2. OG 25 %
 - Zählerstände aus Home-Assistant-Sensoren oder Helfer-Variablen (`input_number`) über die History-API
-- Fehlende Stände: Abbruch mit Hinweis; optional lineare Interpolation
+- Fehlende Stände: Dialog zur manuellen Eingabe, optional interpolierte Vorschläge
 
 ## Installation
 
@@ -26,16 +26,30 @@ Das Docker-Image baut Backend und Frontend direkt aus diesem Ordner — kein man
 
 Den Ordner `addon` nach `/addons/abrechnung_vitroler` kopieren, lokale Add-ons neu laden, installieren.
 
-## Konfiguration in der App
+## Konfiguration
 
-1. **Einstellungen** öffnen
-2. Pro Scope Methode und ggf. Prozentwerte setzen
-3. Entity-IDs zuordnen, z. B.:
-   - `sensor.wmz_eg`, `sensor.wmz_1og`, `sensor.wmz_2og`, `sensor.wmz_gesamt`
-   - `sensor.ww_eg`, `sensor.ww_2og`, `sensor.ww_gesamt` (1. OG optional bei Restregel)
-   - Wasser: `sensor.wasser_eg` / `_1og` / `_2og`
-   - Strom: `sensor.strom_eg` / `_1og` / `_2og`
-4. Speichern, danach Rechnung anlegen
+### 1. Add-on-Konfiguration (Home Assistant)
+
+Unter **Einstellungen → Add-ons → Abrechnung Vitroler → Konfiguration**:
+
+- Pro Scope **Methode** (`verbrauch` / `fix_prozent`) und Prozentanteile EG / 1. OG / 2. OG
+- Option **WW 1. OG als Rest** (Gesamt − EG − 2. OG)
+
+Nach Änderungen Add-on neu starten. Die Prozentanteile eines Scopes müssen zusammen 100 ergeben.
+
+### 2. Zähler in der App
+
+In der Ingress-Oberfläche unter **Zähler**:
+
+1. Entity-Felder ausfüllen (Suche nach Sensor / `input_number` oder manuelle Entity-ID)
+2. Speichern
+
+Beispiele:
+
+- `sensor.wmz_eg`, `sensor.wmz_1og`, `sensor.wmz_2og`, `sensor.wmz_gesamt`
+- `sensor.ww_eg`, `sensor.ww_2og`, `sensor.ww_gesamt` (1. OG optional bei Restregel)
+- Wasser: `sensor.wasser_eg` / `_1og` / `_2og`
+- Strom: `sensor.strom_eg` / `_1og` / `_2og`
 
 ## Fernwärme-Logik (Kurz)
 
