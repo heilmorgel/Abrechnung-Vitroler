@@ -115,6 +115,35 @@ async def test_override_delta_without_history():
 
 
 @pytest.mark.asyncio
+async def test_empty_entity_asks_for_manual_readings():
+    ha = MockHaClient({})
+    with pytest.raises(MissingReadingError) as exc:
+        await ha.get_deltas(
+            {"strom_eg": ""},
+            date(2024, 1, 1),
+            date(2024, 2, 1),
+        )
+    assert exc.value.missing == ["strom_eg_start@2024-01-01", "strom_eg_end@2024-02-01"]
+
+
+@pytest.mark.asyncio
+async def test_empty_entity_with_overrides():
+    ha = MockHaClient({})
+    points, interp = await ha.get_deltas(
+        {"strom_eg": ""},
+        date(2024, 1, 1),
+        date(2024, 2, 1),
+        overrides={
+            "strom_eg_start": (0.0, False),
+            "strom_eg_end": (25.0, False),
+        },
+    )
+    assert points["strom_eg"].delta == 25.0
+    assert points["strom_eg"].start.entity_id == "manual"
+    assert interp is False
+
+
+@pytest.mark.asyncio
 async def test_suggest_returns_partial_results():
     series = {
         "sensor.wmz_eg": [

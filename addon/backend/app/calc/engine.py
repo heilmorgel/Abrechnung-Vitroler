@@ -50,17 +50,8 @@ def entity_mapping_for_scope(scope: Scope, app_settings: AppSettings) -> dict[st
 
 
 def mapping_for_roles(entities: dict[str, str], roles: list[str]) -> dict[str, str]:
-    mapping: dict[str, str] = {}
-    missing_config: list[str] = []
-    for role in roles:
-        eid = entities.get(role, "") or ""
-        if not eid:
-            missing_config.append(role)
-        else:
-            mapping[role] = eid
-    if missing_config:
-        raise ValueError("Entity-Mapping unvollständig für: " + ", ".join(missing_config))
-    return mapping
+    """Map roles to entity IDs. Empty strings mean unassigned (manual entry required)."""
+    return {role: (entities.get(role, "") or "") for role in roles}
 
 
 def _as_overrides(manual_readings: dict[str, ManualReadingInput] | None) -> ReadingOverrides:

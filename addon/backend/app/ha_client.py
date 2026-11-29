@@ -240,11 +240,14 @@ class HaClient:
     ) -> MeterReading:
         if role in overrides:
             return self._reading_from_override(
-                entity_id=entity_id,
+                entity_id=entity_id or "manual",
                 role=role,
                 at=at,
                 override=overrides[role],
             )
+        if not entity_id:
+            # No HA entity assigned: treat like a missing reading so the UI can prompt.
+            raise MissingReadingError([f"{role}@{at.date().isoformat()}"])
         return await self.state_at(
             entity_id,
             at,
