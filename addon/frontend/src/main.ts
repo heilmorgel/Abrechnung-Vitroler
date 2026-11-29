@@ -109,7 +109,7 @@ function bindOverview() {
 async function renderNew() {
   return el(`
     <section class="panel">
-      <h2 style="margin-top:0;font-family:Fraunces,serif">Rechnung erfassen</h2>
+      <h2 style="margin-top:0;font-family:DM Sans,sans-serif">Rechnung erfassen</h2>
       <form id="invoice-form" class="form-grid">
         <label>Scope
           <select name="scope" required>
@@ -433,7 +433,7 @@ async function renderDetail() {
   const details = a?.details || {};
   return el(`
     <section class="panel">
-      <h2 style="margin-top:0;font-family:Fraunces,serif">${SCOPE_LABELS[inv.scope]} · ${eur(inv.amount)}</h2>
+      <h2 style="margin-top:0;font-family:DM Sans,sans-serif">${SCOPE_LABELS[inv.scope]} · ${eur(inv.amount)}</h2>
       <p class="muted">${inv.invoice_date} · Periode ${inv.period_start} – ${inv.period_end}
         ${inv.number ? ` · Nr. ${inv.number}` : ""}</p>
       ${inv.note ? `<p>${inv.note}</p>` : ""}
@@ -493,10 +493,10 @@ async function renderSettings() {
   const s = await api.getSettings();
   return el(`
     <section class="panel scope-settings">
-      <h2 style="margin:0;font-family:Fraunces,serif">Zähler</h2>
+      <h2 style="margin:0;font-family:DM Sans,sans-serif">Zähler</h2>
       <p class="muted">Methoden und Prozentanteile stellen Sie in der <strong>Add-on-Konfiguration</strong> von Home Assistant ein. Hier ordnen Sie die Zähler-Entities zu.</p>
       <div class="panel" style="margin:0">
-        <h3 style="margin-top:0;font-family:Fraunces,serif">Entity-Zuordnung</h3>
+        <h3 style="margin-top:0;font-family:DM Sans,sans-serif">Entity-Zuordnung</h3>
         <p class="muted">Tippen Sie zum Suchen (Sensor / input_number) oder tragen Sie eine Entity-ID manuell ein.</p>
         <div class="entity-grid">
           ${ENTITY_FIELDS.map(

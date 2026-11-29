@@ -45,7 +45,7 @@ header.app-header {
 }
 
 header h1 {
-  font-family: "Fraunces", serif;
+  font-family: "DM Sans", sans-serif;
   font-size: clamp(1.8rem, 4vw, 2.4rem);
   margin: 0;
   letter-spacing: -0.02em;
@@ -115,7 +115,7 @@ nav button:hover {
 .stat strong {
   display: block;
   font-size: 1.4rem;
-  font-family: "Fraunces", serif;
+  font-family: "DM Sans", sans-serif;
 }
 
 .stat span {
@@ -228,7 +228,7 @@ tr.clickable:hover {
 
 .scope-block h3 {
   margin: 0 0 0.75rem;
-  font-family: "Fraunces", serif;
+  font-family: "DM Sans", sans-serif;
 }
 
 .entity-grid {
@@ -314,7 +314,7 @@ tr.clickable:hover {
 
 .modal h2 {
   margin: 0 0 0.35rem;
-  font-family: "Fraunces", serif;
+  font-family: "DM Sans", sans-serif;
 }
 
 .modal-fields {
